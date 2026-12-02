@@ -31,11 +31,13 @@ td,th{text-align:left;padding:10px;border-bottom:1px solid #30363d}
 </head>
 <body>
 <main>
+
 <h1>Order Verification Scanner</h1>
 <p class="small">Upload your order list and scan barcodes to verify orders.</p>
 
 <section class="panel">
 <h2>1. Upload Order Spreadsheet</h2>
+
 <label for="file">Choose Excel or CSV file</label>
 <input id="file" type="file" accept=".xlsx,.xls,.csv">
 
@@ -43,11 +45,12 @@ td,th{text-align:left;padding:10px;border-bottom:1px solid #30363d}
 <select id="column" disabled></select>
 
 <div id="loaded" class="status neutral">No spreadsheet loaded</div>
-<p class="small">Your spreadsheet stays in your browser. It is not uploaded to this website.</p>
+<p class="small">Your spreadsheet stays in your browser.</p>
 </section>
 
 <section class="panel">
 <h2>2. Scan Orders</h2>
+
 <label for="scan">Scan barcode below</label>
 <input id="scan" type="text" placeholder="Click here and scan..." disabled autocomplete="off">
 
@@ -67,111 +70,220 @@ td,th{text-align:left;padding:10px;border-bottom:1px solid #30363d}
 <section class="panel">
 <h2>Scan History</h2>
 <table>
-<thead><tr><th>Time</th><th>Order Number</th><th>Result</th></tr></thead>
-<tbody id="history"><tr><td colspan="3">No scans yet.</td></tr></tbody>
+<thead>
+<tr><th>Time</th><th>Order Number</th><th>Result</th></tr>
+</thead>
+<tbody id="history">
+<tr><td colspan="3">No scans yet.</td></tr>
+</tbody>
 </table>
 </section>
+
 </main>
 
 <script>
-const $=id=>document.getElementById(id);
-let rows=[],orders=new Set(),seen=new Set(),history=[];
-let counts={matched:0,missing:0,duplicates:0};
+const $ = id => document.getElementById(id);
 
-function clean(value){
- return String(value??"").trim();
+let rows = [];
+let orders = new Set();
+let seen = new Set();
+let history = [];
+
+let counts = {
+ matched: 0,
+ missing: 0,
+ duplicates: 0
+};
+
+function clean(value) {
+ return String(value ?? "").trim();
 }
 
-// Removes one optional F or T prefix for comparison.
-function normalizeOrder(value){
- return clean(value).replace(/^[FT]/i,"");
+// Removes F or T ONLY from the beginning of a scanned barcode.
+// Also handles a space after the F or T.
+function normalizeScannedOrder(value) {
+ return clean(value).replace(/^[FT]\s*/i, "").trim();
 }
 
-function update(){
- Object.keys(counts).forEach(k=>$(k).textContent=counts[k]);
+function updateCounts() {
+ $("matched").textContent = counts.matched;
+ $("missing").textContent = counts.missing;
+ $("duplicates").textContent = counts.duplicates;
 }
 
-function status(message,type){
- $("result").textContent=message;
- $("result").className="status "+type;
+function showResult(message, type) {
+ $("result").textContent = message;
+ $("result").className = "status " + type;
 }
 
-function buildOrders(){
- const index=Number($("column").value);
+function buildOrders() {
+ const index = Number($("column").value);
 
- orders=new Set(
+ // Spreadsheet order numbers are stored without modification.
+ orders = new Set(
   rows.slice(1)
-   .map(r=>normalizeOrder(r[index]))
+   .map(row => clean(row[index]))
    .filter(Boolean)
  );
 
- $("loaded").textContent=orders.size+" unique order numbers loaded";
- $("scan").disabled=false;
- status("Ready! Scan an order barcode.","good");
+ seen.clear();
+ history = [];
+ counts = {matched:0, missing:0, duplicates:0};
+
+ updateCounts();
+ renderHistory();
+
+ $("loaded").textContent =
+  orders.size + " unique order numbers loaded";
+
+ $("scan").disabled = false;
+
+ showResult("Ready! Scan an order barcode.", "good");
+
  $("scan").focus();
 }
 
-$("file").addEventListener("change",async e=>{
- const file=e.target.files[0];
- if(!file)return;
+$("file").addEventListener("change", async function(event) {
+ const file = event.target.files[0];
 
- try{
-  if(!window.XLSX)throw new Error("Spreadsheet reader unavailable. Try a CSV file or check your network.");
+ if (!file) return;
+
+ try {
+  if (!window.XLSX) {
+   throw new Error("Spreadsheet reader unavailable. Check your internet connection.");
+  }
 
   let workbook;
 
-  if(file.name.toLowerCase().endsWith(".csv")){
-   workbook=XLSX.read(await file.text(),{type:"string"});
-  }else{
-   workbook=XLSX.read(await file.arrayBuffer(),{type:"array"});
+  if (file.name.toLowerCase().endsWith(".csv")) {
+   workbook = XLSX.read(await file.text(), {type:"string"});
+  } else {
+   workbook = XLSX.read(await file.arrayBuffer(), {type:"array"});
   }
 
-  rows=XLSX.utils.sheet_to_json(
-   workbook.Sheets[workbook.SheetNames[0]],
-   {header:1,defval:""}
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+
+  rows = XLSX.utils.sheet_to_json(sheet, {
+   header: 1,
+   defval: "",
+   raw: false
+  });
+
+  if (rows.length < 2) {
+   throw new Error("Your spreadsheet needs a header and at least one order.");
+  }
+
+  const headers = rows[0].map((header, index) =>
+   clean(header) || "Column " + (index + 1)
   );
 
-  if(rows.length<2)throw new Error("Your spreadsheet needs a header and at least one order.");
+  $("column").innerHTML = "";
 
-  const headers=rows[0].map((h,i)=>clean(h)||"Column "+(i+1));
-  $("column").innerHTML="";
-
-  headers.forEach((h,i)=>{
-   const option=document.createElement("option");
-   option.value=i;
-   option.textContent=h;
+  headers.forEach((header, index) => {
+   const option = document.createElement("option");
+   option.value = index;
+   option.textContent = header;
    $("column").appendChild(option);
   });
 
-  const guess=headers.findIndex(h=>/order|number|id/i.test(h));
-  $("column").value=String(guess>=0?guess:0);
-  $("column").disabled=false;
+  const guess = headers.findIndex(header =>
+   /order|number|id/i.test(header)
+  );
+
+  $("column").value = String(guess >= 0 ? guess : 0);
+  $("column").disabled = false;
 
   buildOrders();
 
- }catch(error){
-  $("loaded").textContent=error.message;
-  $("loaded").className="status bad";
+ } catch(error) {
+  $("loaded").textContent = error.message;
+  $("loaded").className = "status bad";
  }
 });
 
-$("column").addEventListener("change",buildOrders);
+$("column").addEventListener("change", buildOrders);
 
-function renderHistory(){
- const body=$("history");
- body.innerHTML="";
+function processScan() {
+ const originalBarcode = clean($("scan").value);
 
- if(!history.length){
-  body.innerHTML='<tr><td colspan="3">No scans yet.</td></tr>';
+ $("scan").value = "";
+
+ if (!originalBarcode) {
+  $("scan").focus();
   return;
  }
 
- history.slice().reverse().forEach(item=>{
-  const tr=document.createElement("tr");
+ if (orders.size === 0) {
+  showResult("Upload a spreadsheet first.", "bad");
+  return;
+ }
 
-  [item.time,item.code,item.result].forEach(value=>{
-   const td=document.createElement("td");
-   td.textContent=value;
+ // Remove optional F or T from the scanned barcode.
+ const orderNumber = normalizeScannedOrder(originalBarcode);
+
+ let result;
+
+ if (seen.has(orderNumber)) {
+
+  counts.duplicates++;
+  result = "DUPLICATE";
+
+  showResult(
+   "DUPLICATE SCAN: " + originalBarcode,
+   "bad"
+  );
+
+ } else if (orders.has(orderNumber)) {
+
+  counts.matched++;
+  result = "MATCH";
+
+  seen.add(orderNumber);
+
+  showResult(
+   "MATCH FOUND: " + originalBarcode,
+   "good"
+  );
+
+ } else {
+
+  counts.missing++;
+  result = "NOT FOUND";
+
+  showResult(
+   "ORDER NOT FOUND: " + originalBarcode,
+   "bad"
+  );
+ }
+
+ history.push({
+  time: new Date().toLocaleTimeString(),
+  code: originalBarcode,
+  result: result
+ });
+
+ updateCounts();
+ renderHistory();
+
+ $("scan").focus();
+}
+
+function renderHistory() {
+ const body = $("history");
+ body.innerHTML = "";
+
+ if (history.length === 0) {
+  body.innerHTML =
+   '<tr><td colspan="3">No scans yet.</td></tr>';
+  return;
+ }
+
+ history.slice().reverse().forEach(item => {
+  const tr = document.createElement("tr");
+
+  [item.time, item.code, item.result].forEach(value => {
+   const td = document.createElement("td");
+   td.textContent = value;
    tr.appendChild(td);
   });
 
@@ -179,94 +291,62 @@ function renderHistory(){
  });
 }
 
-function processScan(){
- const code=clean($("scan").value);
- $("scan").value="";
-
- if(!code)return;
-
- if(!orders.size){
-  status("Upload a spreadsheet first.","bad");
-  return;
- }
-
- // Use the normalized number for matching and duplicate detection.
- const orderKey=normalizeOrder(code);
-
- let result;
-
- if(seen.has(orderKey)){
-  counts.duplicates++;
-  result="DUPLICATE";
-  status("DUPLICATE SCAN: "+code,"bad");
-
- }else if(orders.has(orderKey)){
-  counts.matched++;
-  result="MATCH";
-  seen.add(orderKey);
-  status("MATCH FOUND: "+code,"good");
-
- }else{
-  counts.missing++;
-  result="NOT FOUND";
-  status("ORDER NOT FOUND: "+code,"bad");
- }
-
- // Keep the original scanned barcode in the history.
- history.push({
-  time:new Date().toLocaleTimeString(),
-  code:code,
-  result:result
- });
-
- update();
- renderHistory();
- $("scan").focus();
-}
-
-$("scan").addEventListener("keydown",e=>{
- if(e.key==="Enter"){
-  e.preventDefault();
+$("scan").addEventListener("keydown", function(event) {
+ if (event.key === "Enter") {
+  event.preventDefault();
   processScan();
  }
 });
 
-$("clear").addEventListener("click",()=>{
- $("scan").value="";
+$("clear").addEventListener("click", function() {
+ $("scan").value = "";
  $("scan").focus();
 });
 
-$("reset").addEventListener("click",()=>{
- counts={matched:0,missing:0,duplicates:0};
- history=[];
+$("reset").addEventListener("click", function() {
+ counts = {matched:0, missing:0, duplicates:0};
  seen.clear();
- update();
+ history = [];
+
+ updateCounts();
  renderHistory();
- status("Session reset. Ready for new scans.","neutral");
+
+ showResult("Session reset. Ready for new scans.", "neutral");
+
  $("scan").focus();
 });
 
-$("export").addEventListener("click",()=>{
- if(!history.length){
-  status("No scan history to export.","bad");
+$("export").addEventListener("click", function() {
+ if (history.length === 0) {
+  showResult("No scan history to export.", "bad");
   return;
  }
 
- const csv=[
+ const csv = [
   "Time,Order Number,Result",
-  ...history.map(x=>[x.time,x.code,x.result]
-   .map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(","))
+  ...history.map(item =>
+   [item.time, item.code, item.result]
+    .map(value =>
+     '"' + String(value).replace(/"/g, '""') + '"'
+    )
+    .join(",")
+  )
  ].join("\n");
 
- const url=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
- const a=document.createElement("a");
- a.href=url;
- a.download="order-scan-history.csv";
- a.click();
+ const url = URL.createObjectURL(
+  new Blob([csv], {type:"text/csv"})
+ );
+
+ const link = document.createElement("a");
+ link.href = url;
+ link.download = "order-scan-history.csv";
+ link.click();
+
  URL.revokeObjectURL(url);
 });
 
-update();
+updateCounts();
+
 </script>
 </body>
 </html>
