@@ -78,7 +78,14 @@ const $=id=>document.getElementById(id);
 let rows=[],orders=new Set(),seen=new Set(),history=[];
 let counts={matched:0,missing:0,duplicates:0};
 
-function clean(value){return String(value??"").trim()}
+function clean(value){
+ return String(value??"").trim();
+}
+
+// Removes one optional F or T prefix for comparison.
+function normalizeOrder(value){
+ return clean(value).replace(/^[FT]/i,"");
+}
 
 function update(){
  Object.keys(counts).forEach(k=>$(k).textContent=counts[k]);
@@ -91,7 +98,13 @@ function status(message,type){
 
 function buildOrders(){
  const index=Number($("column").value);
- orders=new Set(rows.slice(1).map(r=>clean(r[index])).filter(Boolean));
+
+ orders=new Set(
+  rows.slice(1)
+   .map(r=>normalizeOrder(r[index]))
+   .filter(Boolean)
+ );
+
  $("loaded").textContent=orders.size+" unique order numbers loaded";
  $("scan").disabled=false;
  status("Ready! Scan an order barcode.","good");
@@ -106,6 +119,7 @@ $("file").addEventListener("change",async e=>{
   if(!window.XLSX)throw new Error("Spreadsheet reader unavailable. Try a CSV file or check your network.");
 
   let workbook;
+
   if(file.name.toLowerCase().endsWith(".csv")){
    workbook=XLSX.read(await file.text(),{type:"string"});
   }else{
@@ -132,6 +146,7 @@ $("file").addEventListener("change",async e=>{
   const guess=headers.findIndex(h=>/order|number|id/i.test(h));
   $("column").value=String(guess>=0?guess:0);
   $("column").disabled=false;
+
   buildOrders();
 
  }catch(error){
@@ -153,11 +168,13 @@ function renderHistory(){
 
  history.slice().reverse().forEach(item=>{
   const tr=document.createElement("tr");
+
   [item.time,item.code,item.result].forEach(value=>{
    const td=document.createElement("td");
    td.textContent=value;
    tr.appendChild(td);
   });
+
   body.appendChild(tr);
  });
 }
@@ -165,6 +182,7 @@ function renderHistory(){
 function processScan(){
  const code=clean($("scan").value);
  $("scan").value="";
+
  if(!code)return;
 
  if(!orders.size){
@@ -172,23 +190,29 @@ function processScan(){
   return;
  }
 
+ // Use the normalized number for matching and duplicate detection.
+ const orderKey=normalizeOrder(code);
+
  let result;
 
- if(seen.has(code)){
+ if(seen.has(orderKey)){
   counts.duplicates++;
   result="DUPLICATE";
   status("DUPLICATE SCAN: "+code,"bad");
- }else if(orders.has(code)){
+
+ }else if(orders.has(orderKey)){
   counts.matched++;
   result="MATCH";
-  seen.add(code);
+  seen.add(orderKey);
   status("MATCH FOUND: "+code,"good");
+
  }else{
   counts.missing++;
   result="NOT FOUND";
   status("ORDER NOT FOUND: "+code,"bad");
  }
 
+ // Keep the original scanned barcode in the history.
  history.push({
   time:new Date().toLocaleTimeString(),
   code:code,
