@@ -38,7 +38,6 @@ td,th{text-align:left;padding:10px;border-bottom:1px solid #30363d}
 
 <section class="panel">
 <h2>1. Upload Order Spreadsheet</h2>
-
 <label for="file">Choose Excel or CSV file</label>
 <input id="file" type="file" accept=".xlsx,.xls,.csv">
 
@@ -51,40 +50,32 @@ td,th{text-align:left;padding:10px;border-bottom:1px solid #30363d}
 
 <section class="panel">
 <h2>Order Dashboard</h2>
-
 <div class="stats">
-
 <div class="stat">
 <div class="stat-label">TOTAL ORDERS</div>
 <strong id="total">0</strong>
 </div>
-
 <div class="stat">
 <div class="stat-label">SCANNED / MATCHED</div>
 <strong id="matched">0</strong>
 </div>
-
 <div class="stat">
 <div class="stat-label">REMAINING / NOT SCANNED</div>
 <strong id="remaining">0</strong>
 </div>
-
 <div class="stat">
 <div class="stat-label">NOT FOUND</div>
 <strong id="missing">0</strong>
 </div>
-
 <div class="stat">
 <div class="stat-label">DUPLICATES</div>
 <strong id="duplicates">0</strong>
 </div>
-
 </div>
 </section>
 
 <section class="panel">
 <h2>2. Scan Orders</h2>
-
 <label for="scan">Scan barcode below</label>
 <input id="scan" type="text"
 placeholder="Click here and scan..."
@@ -101,7 +92,6 @@ Upload a spreadsheet to begin.
 
 <section class="panel">
 <h2>Scan History</h2>
-
 <table>
 <thead>
 <tr>
@@ -136,13 +126,16 @@ function clean(value) {
  return String(value ?? "").trim();
 }
 
-// Removes optional F or T from the beginning
-// of a scanned barcode ONLY.
+// Removes optional F or T from the scanned barcode.
 function normalizeScannedOrder(value) {
  return clean(value).replace(/^[FT]\s*/i, "").trim();
 }
 
-// Update dashboard.
+// Automatically puts T in front for the main result display.
+function displayOrderNumber(value) {
+ return "T" + normalizeScannedOrder(value);
+}
+
 function updateDashboard() {
  const totalOrders = orders.size;
  const scannedOrders = seen.size;
@@ -160,7 +153,6 @@ function showResult(message, type) {
  $("result").className = "status " + type;
 }
 
-// Build spreadsheet order list.
 function buildOrders() {
  const index = Number($("column").value);
 
@@ -270,37 +262,34 @@ function processScan() {
   return;
  }
 
- // Remove optional F or T from scanned barcode.
  const orderNumber = normalizeScannedOrder(originalBarcode);
+ const displayNumber = displayOrderNumber(originalBarcode);
 
  let result;
 
  if (!orderNumber) {
   counts.missing++;
   result = "NOT FOUND";
-  showResult("Invalid barcode: " + originalBarcode, "bad");
+  showResult("Invalid barcode: " + displayNumber, "bad");
 
  } else if (seen.has(orderNumber)) {
   counts.duplicates++;
   result = "DUPLICATE";
-
-  showResult("DUPLICATE SCAN: " + originalBarcode, "bad");
+  showResult("DUPLICATE SCAN: " + displayNumber, "bad");
 
  } else if (orders.has(orderNumber)) {
   counts.matched++;
   result = "MATCH";
-
   seen.add(orderNumber);
-
-  showResult("MATCH FOUND: " + originalBarcode, "good");
+  showResult("MATCH FOUND: " + displayNumber, "good");
 
  } else {
   counts.missing++;
   result = "NOT FOUND";
-
-  showResult("ORDER NOT FOUND: " + originalBarcode, "bad");
+  showResult("ORDER NOT FOUND: " + displayNumber, "bad");
  }
 
+ // Keep the original barcode in history.
  history.push({
   time: new Date().toLocaleTimeString(),
   code: originalBarcode,
@@ -313,7 +302,7 @@ function processScan() {
  $("scan").focus();
 }
 
-// Display scan history.
+// Display scan history using the original barcode.
 function renderHistory() {
  const body = $("history");
  body.innerHTML = "";
@@ -370,7 +359,7 @@ $("reset").addEventListener("click", function() {
  $("scan").focus();
 });
 
-// Export scan history.
+// Export scan history with original barcode.
 $("export").addEventListener("click", function() {
  if (history.length === 0) {
   showResult("No scan history to export.", "bad");
