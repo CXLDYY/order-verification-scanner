@@ -126,9 +126,11 @@ function clean(value) {
  return String(value ?? "").trim();
 }
 
-// Removes optional F or T from the scanned barcode.
+// Accepts TRF, TRT, F, or T at the beginning of scanned barcodes.
 function normalizeScannedOrder(value) {
- return clean(value).replace(/^[FT]\s*/i, "").trim();
+ return clean(value)
+  .replace(/^(?:TR[FT]|[FT])\s*/i, "")
+  .trim();
 }
 
 // Automatically puts T in front for the main result display.
