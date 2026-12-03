@@ -9,7 +9,7 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;padding:22px;background:#0d1117;color:#e6edf3;font-family:Arial,sans-serif}
-main{max-width:850px;margin:auto}
+main{max-width:900px;margin:auto}
 h1{font-size:28px}
 .panel{background:#161b22;border:1px solid #30363d;border-radius:12px;padding:20px;margin:18px 0}
 label{display:block;margin:15px 0 8px;font-weight:bold}
@@ -21,9 +21,10 @@ button{background:#238636;border:0;font-weight:bold;cursor:pointer;margin-top:10
 .good{background:#12351f;color:#7ee787}
 .bad{background:#4a171b;color:#ff7b72}
 .neutral{background:#21262d;color:#e6edf3}
-.stats{display:flex;gap:10px;flex-wrap:wrap}
-.stat{flex:1;min-width:100px;background:#0d1117;border:1px solid #30363d;border-radius:8px;padding:12px}
-.stat strong{display:block;font-size:25px;margin-top:5px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px}
+.stat{background:#0d1117;border:1px solid #30363d;border-radius:8px;padding:14px}
+.stat strong{display:block;font-size:28px;margin-top:8px}
+.stat-label{font-size:13px;color:#8b949e}
 table{width:100%;border-collapse:collapse;margin-top:15px}
 td,th{text-align:left;padding:10px;border-bottom:1px solid #30363d}
 .small{color:#8b949e;font-size:13px}
@@ -49,17 +50,48 @@ td,th{text-align:left;padding:10px;border-bottom:1px solid #30363d}
 </section>
 
 <section class="panel">
+<h2>Order Dashboard</h2>
+
+<div class="stats">
+
+<div class="stat">
+<div class="stat-label">TOTAL ORDERS</div>
+<strong id="total">0</strong>
+</div>
+
+<div class="stat">
+<div class="stat-label">SCANNED / MATCHED</div>
+<strong id="matched">0</strong>
+</div>
+
+<div class="stat">
+<div class="stat-label">REMAINING / NOT SCANNED</div>
+<strong id="remaining">0</strong>
+</div>
+
+<div class="stat">
+<div class="stat-label">NOT FOUND</div>
+<strong id="missing">0</strong>
+</div>
+
+<div class="stat">
+<div class="stat-label">DUPLICATES</div>
+<strong id="duplicates">0</strong>
+</div>
+
+</div>
+</section>
+
+<section class="panel">
 <h2>2. Scan Orders</h2>
 
 <label for="scan">Scan barcode below</label>
-<input id="scan" type="text" placeholder="Click here and scan..." disabled autocomplete="off">
+<input id="scan" type="text"
+placeholder="Click here and scan..."
+disabled autocomplete="off">
 
-<div id="result" class="status neutral">Upload a spreadsheet to begin.</div>
-
-<div class="stats">
-<div class="stat">Matched<strong id="matched">0</strong></div>
-<div class="stat">Not Found<strong id="missing">0</strong></div>
-<div class="stat">Duplicates<strong id="duplicates">0</strong></div>
+<div id="result" class="status neutral">
+Upload a spreadsheet to begin.
 </div>
 
 <button class="secondary" id="clear">Clear Scan Box</button>
@@ -69,9 +101,14 @@ td,th{text-align:left;padding:10px;border-bottom:1px solid #30363d}
 
 <section class="panel">
 <h2>Scan History</h2>
+
 <table>
 <thead>
-<tr><th>Time</th><th>Order Number</th><th>Result</th></tr>
+<tr>
+<th>Time</th>
+<th>Order Number</th>
+<th>Result</th>
+</tr>
 </thead>
 <tbody id="history">
 <tr><td colspan="3">No scans yet.</td></tr>
@@ -99,14 +136,21 @@ function clean(value) {
  return String(value ?? "").trim();
 }
 
-// Removes F or T ONLY from the beginning of a scanned barcode.
-// Also handles a space after the F or T.
+// Removes optional F or T from the beginning
+// of a scanned barcode ONLY.
 function normalizeScannedOrder(value) {
  return clean(value).replace(/^[FT]\s*/i, "").trim();
 }
 
-function updateCounts() {
- $("matched").textContent = counts.matched;
+// Update dashboard.
+function updateDashboard() {
+ const totalOrders = orders.size;
+ const scannedOrders = seen.size;
+ const remainingOrders = Math.max(0, totalOrders - scannedOrders);
+
+ $("total").textContent = totalOrders;
+ $("matched").textContent = scannedOrders;
+ $("remaining").textContent = remainingOrders;
  $("missing").textContent = counts.missing;
  $("duplicates").textContent = counts.duplicates;
 }
@@ -116,10 +160,10 @@ function showResult(message, type) {
  $("result").className = "status " + type;
 }
 
+// Build spreadsheet order list.
 function buildOrders() {
  const index = Number($("column").value);
 
- // Spreadsheet order numbers are stored without modification.
  orders = new Set(
   rows.slice(1)
    .map(row => clean(row[index]))
@@ -128,9 +172,14 @@ function buildOrders() {
 
  seen.clear();
  history = [];
- counts = {matched:0, missing:0, duplicates:0};
 
- updateCounts();
+ counts = {
+  matched: 0,
+  missing: 0,
+  duplicates: 0
+ };
+
+ updateDashboard();
  renderHistory();
 
  $("loaded").textContent =
@@ -143,6 +192,7 @@ function buildOrders() {
  $("scan").focus();
 }
 
+// Upload spreadsheet.
 $("file").addEventListener("change", async function(event) {
  const file = event.target.files[0];
 
@@ -201,8 +251,10 @@ $("file").addEventListener("change", async function(event) {
  }
 });
 
+// Change spreadsheet column.
 $("column").addEventListener("change", buildOrders);
 
+// Process barcode scan.
 function processScan() {
  const originalBarcode = clean($("scan").value);
 
@@ -218,42 +270,35 @@ function processScan() {
   return;
  }
 
- // Remove optional F or T from the scanned barcode.
+ // Remove optional F or T from scanned barcode.
  const orderNumber = normalizeScannedOrder(originalBarcode);
 
  let result;
 
- if (seen.has(orderNumber)) {
+ if (!orderNumber) {
+  counts.missing++;
+  result = "NOT FOUND";
+  showResult("Invalid barcode: " + originalBarcode, "bad");
 
+ } else if (seen.has(orderNumber)) {
   counts.duplicates++;
   result = "DUPLICATE";
 
-  showResult(
-   "DUPLICATE SCAN: " + originalBarcode,
-   "bad"
-  );
+  showResult("DUPLICATE SCAN: " + originalBarcode, "bad");
 
  } else if (orders.has(orderNumber)) {
-
   counts.matched++;
   result = "MATCH";
 
   seen.add(orderNumber);
 
-  showResult(
-   "MATCH FOUND: " + originalBarcode,
-   "good"
-  );
+  showResult("MATCH FOUND: " + originalBarcode, "good");
 
  } else {
-
   counts.missing++;
   result = "NOT FOUND";
 
-  showResult(
-   "ORDER NOT FOUND: " + originalBarcode,
-   "bad"
-  );
+  showResult("ORDER NOT FOUND: " + originalBarcode, "bad");
  }
 
  history.push({
@@ -262,12 +307,13 @@ function processScan() {
   result: result
  });
 
- updateCounts();
+ updateDashboard();
  renderHistory();
 
  $("scan").focus();
 }
 
+// Display scan history.
 function renderHistory() {
  const body = $("history");
  body.innerHTML = "";
@@ -291,6 +337,7 @@ function renderHistory() {
  });
 }
 
+// Scanner Enter key.
 $("scan").addEventListener("keydown", function(event) {
  if (event.key === "Enter") {
   event.preventDefault();
@@ -298,17 +345,24 @@ $("scan").addEventListener("keydown", function(event) {
  }
 });
 
+// Clear scan box.
 $("clear").addEventListener("click", function() {
  $("scan").value = "";
  $("scan").focus();
 });
 
+// Reset scan session.
 $("reset").addEventListener("click", function() {
- counts = {matched:0, missing:0, duplicates:0};
+ counts = {
+  matched: 0,
+  missing: 0,
+  duplicates: 0
+ };
+
  seen.clear();
  history = [];
 
- updateCounts();
+ updateDashboard();
  renderHistory();
 
  showResult("Session reset. Ready for new scans.", "neutral");
@@ -316,6 +370,7 @@ $("reset").addEventListener("click", function() {
  $("scan").focus();
 });
 
+// Export scan history.
 $("export").addEventListener("click", function() {
  if (history.length === 0) {
   showResult("No scan history to export.", "bad");
@@ -345,7 +400,7 @@ $("export").addEventListener("click", function() {
  URL.revokeObjectURL(url);
 });
 
-updateCounts();
+updateDashboard();
 
 </script>
 </body>
