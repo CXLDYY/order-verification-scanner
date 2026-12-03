@@ -6,10 +6,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Order Verification Scanner</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-
 <style>
 * { box-sizing: border-box; }
-
 body {
   margin: 0;
   padding: 22px;
@@ -17,14 +15,8 @@ body {
   color: #e6edf3;
   font-family: Arial, sans-serif;
 }
-
-main {
-  max-width: 900px;
-  margin: auto;
-}
-
+main { max-width: 900px; margin: auto; }
 h1 { font-size: 28px; }
-
 .panel {
   background: #161b22;
   border: 1px solid #30363d;
@@ -32,13 +24,11 @@ h1 { font-size: 28px; }
   padding: 20px;
   margin: 18px 0;
 }
-
 label {
   display: block;
   margin: 15px 0 8px;
   font-weight: bold;
 }
-
 input, select, button {
   width: 100%;
   padding: 13px;
@@ -48,7 +38,6 @@ input, select, button {
   color: white;
   font-size: 16px;
 }
-
 button {
   background: #238636;
   border: 0;
@@ -56,77 +45,46 @@ button {
   cursor: pointer;
   margin-top: 10px;
 }
-
 .secondary { background: #30363d; }
-
-#scan {
-  font-size: 23px;
-  padding: 17px;
-}
-
+#scan { font-size: 23px; padding: 17px; }
 .status {
   padding: 17px;
   border-radius: 8px;
   margin: 15px 0;
   font-weight: bold;
 }
-
-.good {
-  background: #12351f;
-  color: #7ee787;
-}
-
-.bad {
-  background: #4a171b;
-  color: #ff7b72;
-}
-
-.neutral {
-  background: #21262d;
-  color: #e6edf3;
-}
-
+.good { background: #12351f; color: #7ee787; }
+.bad { background: #4a171b; color: #ff7b72; }
+.neutral { background: #21262d; color: #e6edf3; }
 .stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
   gap: 10px;
 }
-
 .stat {
   background: #0d1117;
   border: 1px solid #30363d;
   border-radius: 8px;
   padding: 14px;
 }
-
 .stat strong {
   display: block;
   font-size: 28px;
   margin-top: 8px;
 }
-
-.stat-label {
-  font-size: 13px;
-  color: #8b949e;
-}
-
+.stat-label { font-size: 13px; color: #8b949e; }
 table {
   width: 100%;
   border-collapse: collapse;
   margin-top: 15px;
   overflow-wrap: anywhere;
 }
-
 td, th {
   text-align: left;
   padding: 10px;
   border-bottom: 1px solid #30363d;
 }
-
-.small {
-  color: #8b949e;
-  font-size: 13px;
-}
+.small { color: #8b949e; font-size: 13px; }
 </style>
 </head>
 
@@ -145,10 +103,7 @@ td, th {
 <label for="column">Order Number Column</label>
 <select id="column" disabled></select>
 
-<div id="loaded" class="status neutral">
-No spreadsheet loaded
-</div>
-
+<div id="loaded" class="status neutral">No spreadsheet loaded</div>
 <p class="small">Your spreadsheet stays in your browser.</p>
 </section>
 
@@ -160,22 +115,18 @@ No spreadsheet loaded
     <div class="stat-label">TOTAL ORDERS</div>
     <strong id="total">0</strong>
   </div>
-
   <div class="stat">
     <div class="stat-label">SCANNED / MATCHED</div>
     <strong id="matched">0</strong>
   </div>
-
   <div class="stat">
     <div class="stat-label">REMAINING / NOT SCANNED</div>
     <strong id="remaining">0</strong>
   </div>
-
   <div class="stat">
     <div class="stat-label">NOT FOUND</div>
     <strong id="missing">0</strong>
   </div>
-
   <div class="stat">
     <div class="stat-label">DUPLICATES</div>
     <strong id="duplicates">0</strong>
@@ -187,14 +138,9 @@ No spreadsheet loaded
 <h2>2. Scan Orders</h2>
 
 <label for="scan">Scan barcode below</label>
-
-<input
-  id="scan"
-  type="text"
+<input id="scan" type="text"
   placeholder="Click here and scan..."
-  disabled
-  autocomplete="off"
->
+  disabled autocomplete="off">
 
 <div id="result" class="status neutral">
 Upload a spreadsheet to begin.
@@ -216,11 +162,8 @@ Upload a spreadsheet to begin.
   <th>Result</th>
 </tr>
 </thead>
-
 <tbody id="history">
-<tr>
-  <td colspan="3">No scans yet.</td>
-</tr>
+<tr><td colspan="3">No scans yet.</td></tr>
 </tbody>
 </table>
 </section>
@@ -232,9 +175,11 @@ Upload a spreadsheet to begin.
 const $ = id => document.getElementById(id);
 
 let rows = [];
+let dataRows = [];
 let orders = new Set();
 let seen = new Set();
 let history = [];
+let hasHeader = false;
 
 let counts = {
   matched: 0,
@@ -246,16 +191,16 @@ function clean(value) {
   return String(value ?? "").trim();
 }
 
-// IMPORTANT:
-// Excel contains RF + order number.
-// Scanner contains T + RF + order number.
-// Remove ONLY the extra T from the scanned barcode.
+// Remove ONLY the extra T before RF.
+// Excel: RF157563901
+// Scanner: TRF157563901
+// Matching value: RF157563901
 
 function normalizeScannedOrder(value) {
   return clean(value).replace(/^T(?=RF)/i, "").trim();
 }
 
-// Display the scanned order with T in front.
+// Display the order with T in front.
 function displayOrderNumber(value) {
   return "T" + normalizeScannedOrder(value);
 }
@@ -263,11 +208,11 @@ function displayOrderNumber(value) {
 function updateDashboard() {
   const totalOrders = orders.size;
   const scannedOrders = seen.size;
-  const remainingOrders = Math.max(0, totalOrders - scannedOrders);
 
   $("total").textContent = totalOrders;
   $("matched").textContent = scannedOrders;
-  $("remaining").textContent = remainingOrders;
+  $("remaining").textContent =
+    Math.max(0, totalOrders - scannedOrders);
   $("missing").textContent = counts.missing;
   $("duplicates").textContent = counts.duplicates;
 }
@@ -277,12 +222,19 @@ function showResult(message, type) {
   $("result").className = "status " + type;
 }
 
-// Load orders from selected spreadsheet column.
+// Determine whether the first row contains column headings.
+function detectHeader(firstRow) {
+  return firstRow.some(value =>
+    /order|number|tracking|barcode|reference|^id$/i.test(clean(value))
+  );
+}
+
+// Build order list without accidentally skipping the first order.
 function buildOrders() {
   const index = Number($("column").value);
 
   orders = new Set(
-    rows.slice(1)
+    dataRows
       .map(row => clean(row[index]))
       .filter(Boolean)
   );
@@ -300,19 +252,22 @@ function buildOrders() {
   renderHistory();
 
   $("loaded").textContent =
-    orders.size + " unique order numbers loaded";
+    orders.size + " unique order numbers loaded" +
+    (hasHeader ? " (header detected)" : " (no header detected)");
 
-  $("scan").disabled = false;
+  $("scan").disabled = orders.size === 0;
 
-  showResult("Ready! Scan an order barcode.", "good");
-
-  $("scan").focus();
+  if (orders.size > 0) {
+    showResult("Ready! Scan an order barcode.", "good");
+    $("scan").focus();
+  } else {
+    showResult("No order numbers found in the selected column.", "bad");
+  }
 }
 
 // Upload spreadsheet.
 $("file").addEventListener("change", async function(event) {
   const file = event.target.files[0];
-
   if (!file) return;
 
   try {
@@ -336,13 +291,34 @@ $("file").addEventListener("change", async function(event) {
       raw: false
     });
 
-    if (rows.length < 2) {
-      throw new Error("Your spreadsheet needs a header and at least one order.");
+    // Remove completely empty rows.
+    rows = rows.filter(row =>
+      row.some(value => clean(value) !== "")
+    );
+
+    if (rows.length === 0) {
+      throw new Error("No order numbers found in spreadsheet.");
     }
 
-    const headers = rows[0].map((header, index) =>
-      clean(header) || "Column " + (index + 1)
-    );
+    // Detect whether the first row is a header.
+    hasHeader = detectHeader(rows[0]);
+
+    let headers;
+
+    if (hasHeader) {
+      headers = rows[0].map((value, index) =>
+        clean(value) || "Column " + (index + 1)
+      );
+
+      dataRows = rows.slice(1);
+    } else {
+      // No header: the first row is an actual order.
+      headers = rows[0].map((value, index) =>
+        "Column " + String.fromCharCode(65 + index)
+      );
+
+      dataRows = rows;
+    }
 
     $("column").innerHTML = "";
 
@@ -353,9 +329,11 @@ $("file").addEventListener("change", async function(event) {
       $("column").appendChild(option);
     });
 
-    const guess = headers.findIndex(header =>
-      /order|number|id/i.test(header)
-    );
+    let guess = hasHeader
+      ? headers.findIndex(header =>
+          /order|number|tracking|barcode|reference|id/i.test(header)
+        )
+      : 0;
 
     $("column").value = String(guess >= 0 ? guess : 0);
     $("column").disabled = false;
@@ -365,6 +343,7 @@ $("file").addEventListener("change", async function(event) {
   } catch(error) {
     $("loaded").textContent = error.message;
     $("loaded").className = "status bad";
+    $("scan").disabled = true;
   }
 });
 
@@ -374,7 +353,6 @@ $("column").addEventListener("change", buildOrders);
 // Process barcode scan.
 function processScan() {
   const originalBarcode = clean($("scan").value);
-
   $("scan").value = "";
 
   if (!originalBarcode) {
@@ -414,7 +392,7 @@ function processScan() {
     showResult("ORDER NOT FOUND: " + displayNumber, "bad");
   }
 
-  // Keep original barcode in scan history.
+  // Preserve the original scanned barcode in history.
   history.push({
     time: new Date().toLocaleTimeString(),
     code: originalBarcode,
@@ -479,7 +457,6 @@ $("reset").addEventListener("click", function() {
   renderHistory();
 
   showResult("Session reset. Ready for new scans.", "neutral");
-
   $("scan").focus();
 });
 
