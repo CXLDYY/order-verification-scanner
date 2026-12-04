@@ -229,6 +229,7 @@ function normalizeScannedOrder(value) {
   return normalizeOrder(value).replace(/^T(?=RF)/, "");
 }
 
+// Home screen display adds T to the RF order number.
 function displayOrderNumber(value) {
   return "T" + normalizeScannedOrder(value);
 }
@@ -288,7 +289,6 @@ function buildOrders() {
       fileCount: fileCount
     });
 
-    // Store the first occurrence of each order for matching.
     if (!orders.has(order)) {
       orders.set(order, fileCount);
     }
@@ -369,7 +369,6 @@ $("file").addEventListener("change", async function(event) {
     if (hasRecognizedHeaders) {
       dataRows = rows.slice(1);
     } else {
-      // No header row: use column A for orders and column B for file counts.
       dataRows = rows;
     }
 
@@ -547,7 +546,7 @@ $("export").addEventListener("click", function() {
     ...history.map(item =>
       [
         item.time,
-        item.code,
+        normalizeScannedOrder(item.code),
         item.fileCount,
         item.result
       ].map(value =>
