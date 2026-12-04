@@ -73,6 +73,20 @@ button {
   margin-top: 8px;
 }
 .stat-label { font-size: 13px; color: #8b949e; }
+.file-count-card {
+  background: #0d1117;
+  border: 2px solid #238636;
+  border-radius: 10px;
+  padding: 18px;
+  margin: 15px 0;
+  display: none;
+}
+.file-count-card strong {
+  display: block;
+  font-size: 42px;
+  color: #7ee787;
+  margin-top: 8px;
+}
 table {
   width: 100%;
   border-collapse: collapse;
@@ -102,6 +116,9 @@ td, th {
 
 <label for="column">Order Number Column</label>
 <select id="column" disabled></select>
+
+<label for="fileColumn">Total File Count Column</label>
+<select id="fileColumn" disabled></select>
 
 <div id="loaded" class="status neutral">No spreadsheet loaded</div>
 <p class="small">Your spreadsheet stays in your browser.</p>
@@ -146,6 +163,12 @@ td, th {
 Upload a spreadsheet to begin.
 </div>
 
+<div id="fileCountCard" class="file-count-card">
+  <div class="stat-label">TOTAL FILE COUNT FOR THIS BOX</div>
+  <strong id="fileCountValue">0</strong>
+  <div id="fileCountOrder" class="small"></div>
+</div>
+
 <button class="secondary" id="clear">Clear Scan Box</button>
 <button class="secondary" id="reset">Reset Session</button>
 <button class="secondary" id="export">Export Scan History</button>
@@ -159,11 +182,12 @@ Upload a spreadsheet to begin.
 <tr>
   <th>Time</th>
   <th>Order Number</th>
+  <th>Total File Count</th>
   <th>Result</th>
 </tr>
 </thead>
 <tbody id="history">
-<tr><td colspan="3">No scans yet.</td></tr>
+<tr><td colspan="4">No scans yet.</td></tr>
 </tbody>
 </table>
 </section>
@@ -171,42 +195,46 @@ Upload a spreadsheet to begin.
 </main>
 
 <script>
-
 const $ = id => document.getElementById(id);
 
 let rows = [];
 let dataRows = [];
-let orders = new Set();
+let orderRecords = [];
+let orders = new Map();
 let seen = new Set();
 let history = [];
-let hasHeader = false;
+let orderColumn = 0;
+let fileCountColumn = -1;
 
 let counts = {
-  matched: 0,
   missing: 0,
   duplicates: 0
 };
 
 function clean(value) {
-  return String(value ?? "").trim();
+  return String(value ?? "")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/\u00A0/g, " ")
+    .trim();
 }
 
-// Remove ONLY the extra T before RF.
+function normalizeOrder(value) {
+  return clean(value).toUpperCase().replace(/\s+/g, "");
+}
+
 // Excel: RF157563901
 // Scanner: TRF157563901
 // Matching value: RF157563901
-
 function normalizeScannedOrder(value) {
-  return clean(value).replace(/^T(?=RF)/i, "").trim();
+  return normalizeOrder(value).replace(/^T(?=RF)/, "");
 }
 
-// Display the order with T in front.
 function displayOrderNumber(value) {
   return "T" + normalizeScannedOrder(value);
 }
 
 function updateDashboard() {
-  const totalOrders = orders.size;
+  const totalOrders = orderRecords.length;
   const scannedOrders = seen.size;
 
   $("total").textContent = totalOrders;
@@ -222,38 +250,61 @@ function showResult(message, type) {
   $("result").className = "status " + type;
 }
 
-// Determine whether the first row contains column headings.
-function detectHeader(firstRow) {
-  return firstRow.some(value =>
-    /order|number|tracking|barcode|reference|^id$/i.test(clean(value))
+function hideFileCount() {
+  $("fileCountCard").style.display = "none";
+}
+
+function headerKey(value) {
+  return clean(value).toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function findHeader(headers, patterns) {
+  return headers.findIndex(header =>
+    patterns.includes(headerKey(header))
   );
 }
 
-// Build order list without accidentally skipping the first order.
 function buildOrders() {
-  const index = Number($("column").value);
+  orderColumn = Number($("column").value);
+  fileCountColumn = Number($("fileColumn").value);
 
-  orders = new Set(
-    dataRows
-      .map(row => clean(row[index]))
-      .filter(Boolean)
-  );
+  orders = new Map();
+  orderRecords = [];
+
+  dataRows.forEach(row => {
+    const order = normalizeOrder(row[orderColumn]);
+    if (!order) return;
+
+    const rawFileCount = fileCountColumn >= 0
+      ? clean(row[fileCountColumn])
+      : "";
+
+    const fileCount = rawFileCount === ""
+      ? "Not provided"
+      : rawFileCount;
+
+    orderRecords.push({
+      order: order,
+      fileCount: fileCount
+    });
+
+    // Store the first occurrence of each order for matching.
+    if (!orders.has(order)) {
+      orders.set(order, fileCount);
+    }
+  });
 
   seen.clear();
   history = [];
-
-  counts = {
-    matched: 0,
-    missing: 0,
-    duplicates: 0
-  };
+  counts = { missing: 0, duplicates: 0 };
 
   updateDashboard();
   renderHistory();
+  hideFileCount();
 
   $("loaded").textContent =
-    orders.size + " unique order numbers loaded" +
-    (hasHeader ? " (header detected)" : " (no header detected)");
+    orderRecords.length + " order rows loaded. " +
+    orders.size + " unique order numbers found.";
 
   $("scan").disabled = orders.size === 0;
 
@@ -265,7 +316,6 @@ function buildOrders() {
   }
 }
 
-// Upload spreadsheet.
 $("file").addEventListener("change", async function(event) {
   const file = event.target.files[0];
   if (!file) return;
@@ -291,52 +341,72 @@ $("file").addEventListener("change", async function(event) {
       raw: false
     });
 
-    // Remove completely empty rows.
     rows = rows.filter(row =>
       row.some(value => clean(value) !== "")
     );
 
     if (rows.length === 0) {
-      throw new Error("No order numbers found in spreadsheet.");
+      throw new Error("No data found in spreadsheet.");
     }
 
-    // Detect whether the first row is a header.
-    hasHeader = detectHeader(rows[0]);
+    const headers = rows[0].map(clean);
 
-    let headers;
+    const detectedOrderColumn = findHeader(headers, [
+      "skpboxno",
+      "ordernumber",
+      "orderno",
+      "orderid",
+      "boxnumber"
+    ]);
 
-    if (hasHeader) {
-      headers = rows[0].map((value, index) =>
-        clean(value) || "Column " + (index + 1)
-      );
+    const detectedFileColumn = findHeader(headers, [
+      "totalfilecount"
+    ]);
 
+    const hasRecognizedHeaders =
+      detectedOrderColumn >= 0 || detectedFileColumn >= 0;
+
+    if (hasRecognizedHeaders) {
       dataRows = rows.slice(1);
     } else {
-      // No header: the first row is an actual order.
-      headers = rows[0].map((value, index) =>
-        "Column " + String.fromCharCode(65 + index)
-      );
-
+      // No header row: use column A for orders and column B for file counts.
       dataRows = rows;
     }
 
     $("column").innerHTML = "";
+    $("fileColumn").innerHTML = "";
 
-    headers.forEach((header, index) => {
-      const option = document.createElement("option");
-      option.value = index;
-      option.textContent = header;
-      $("column").appendChild(option);
-    });
+    const columnCount = Math.max(
+      ...rows.map(row => row.length)
+    );
 
-    let guess = hasHeader
-      ? headers.findIndex(header =>
-          /order|number|tracking|barcode|reference|id/i.test(header)
-        )
-      : 0;
+    for (let index = 0; index < columnCount; index++) {
+      const heading = hasRecognizedHeaders
+        ? (headers[index] || "Column " + (index + 1))
+        : "Column " + String.fromCharCode(65 + index);
 
-    $("column").value = String(guess >= 0 ? guess : 0);
+      const orderOption = document.createElement("option");
+      orderOption.value = index;
+      orderOption.textContent = heading;
+      $("column").appendChild(orderOption);
+
+      const countOption = document.createElement("option");
+      countOption.value = index;
+      countOption.textContent = heading;
+      $("fileColumn").appendChild(countOption);
+    }
+
+    const orderGuess = detectedOrderColumn >= 0
+      ? detectedOrderColumn : 0;
+
+    const countGuess = detectedFileColumn >= 0
+      ? detectedFileColumn : (columnCount > 1 ? 1 : 0);
+
+    $("column").value = String(orderGuess);
+    $("fileColumn").value = String(countGuess);
+
     $("column").disabled = false;
+    $("fileColumn").disabled = false;
 
     buildOrders();
 
@@ -347,10 +417,9 @@ $("file").addEventListener("change", async function(event) {
   }
 });
 
-// Change spreadsheet column.
 $("column").addEventListener("change", buildOrders);
+$("fileColumn").addEventListener("change", buildOrders);
 
-// Process barcode scan.
 function processScan() {
   const originalBarcode = clean($("scan").value);
   $("scan").value = "";
@@ -369,6 +438,9 @@ function processScan() {
   const displayNumber = displayOrderNumber(originalBarcode);
 
   let result;
+  let fileCount = "";
+
+  hideFileCount();
 
   if (!orderNumber) {
     counts.missing++;
@@ -378,13 +450,20 @@ function processScan() {
   } else if (seen.has(orderNumber)) {
     counts.duplicates++;
     result = "DUPLICATE";
+    fileCount = orders.get(orderNumber);
     showResult("DUPLICATE SCAN: " + displayNumber, "bad");
 
   } else if (orders.has(orderNumber)) {
-    counts.matched++;
     result = "MATCH";
+    fileCount = orders.get(orderNumber);
     seen.add(orderNumber);
+
     showResult("MATCH FOUND: " + displayNumber, "good");
+
+    $("fileCountValue").textContent = fileCount;
+    $("fileCountOrder").textContent =
+      "Order: " + displayNumber;
+    $("fileCountCard").style.display = "block";
 
   } else {
     counts.missing++;
@@ -392,35 +471,38 @@ function processScan() {
     showResult("ORDER NOT FOUND: " + displayNumber, "bad");
   }
 
-  // Preserve the original scanned barcode in history.
   history.push({
     time: new Date().toLocaleTimeString(),
     code: originalBarcode,
+    fileCount: fileCount,
     result: result
   });
 
   updateDashboard();
   renderHistory();
-
   $("scan").focus();
 }
 
-// Display scan history.
 function renderHistory() {
   const body = $("history");
   body.innerHTML = "";
 
   if (history.length === 0) {
-    body.innerHTML = '<tr><td colspan="3">No scans yet.</td></tr>';
+    body.innerHTML = '<tr><td colspan="4">No scans yet.</td></tr>';
     return;
   }
 
   history.slice().reverse().forEach(item => {
     const tr = document.createElement("tr");
 
-    [item.time, item.code, item.result].forEach(value => {
+    [
+      item.time,
+      item.code,
+      item.fileCount,
+      item.result
+    ].forEach(value => {
       const td = document.createElement("td");
-      td.textContent = value;
+      td.textContent = value || "—";
       tr.appendChild(td);
     });
 
@@ -428,7 +510,6 @@ function renderHistory() {
   });
 }
 
-// Scanner Enter key.
 $("scan").addEventListener("keydown", function(event) {
   if (event.key === "Enter") {
     event.preventDefault();
@@ -436,31 +517,25 @@ $("scan").addEventListener("keydown", function(event) {
   }
 });
 
-// Clear scan box.
 $("clear").addEventListener("click", function() {
   $("scan").value = "";
+  hideFileCount();
   $("scan").focus();
 });
 
-// Reset scan session.
 $("reset").addEventListener("click", function() {
-  counts = {
-    matched: 0,
-    missing: 0,
-    duplicates: 0
-  };
-
   seen.clear();
   history = [];
+  counts = { missing: 0, duplicates: 0 };
 
   updateDashboard();
   renderHistory();
+  hideFileCount();
 
   showResult("Session reset. Ready for new scans.", "neutral");
   $("scan").focus();
 });
 
-// Export scan history.
 $("export").addEventListener("click", function() {
   if (history.length === 0) {
     showResult("No scan history to export.", "bad");
@@ -468,13 +543,16 @@ $("export").addEventListener("click", function() {
   }
 
   const csv = [
-    "Time,Order Number,Result",
+    "Time,Order Number,Total File Count,Result",
     ...history.map(item =>
-      [item.time, item.code, item.result]
-        .map(value =>
-          '"' + String(value).replace(/"/g, '""') + '"'
-        )
-        .join(",")
+      [
+        item.time,
+        item.code,
+        item.fileCount,
+        item.result
+      ].map(value =>
+        '"' + String(value ?? "").replace(/"/g, '""') + '"'
+      ).join(",")
     )
   ].join("\n");
 
@@ -491,7 +569,6 @@ $("export").addEventListener("click", function() {
 });
 
 updateDashboard();
-
 </script>
 </body>
 </html>
